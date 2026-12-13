@@ -1,0 +1,827 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>全錄影片分單元剪輯</title>
+<meta name="claude:search" content="把老師全錄的教學影片拖進來，網頁會自動辨識單元開頭頁並切成多支影片，同時遮掉工具列、刪除停頓片段、統一音量，輸出 1920x1080 MP4。像一個簡化版的剪輯軟體，有預覽畫面、時間軸和切點清單。影片只在瀏覽器本機處理。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#fff,#1d1f22);--ink:light-dark(#111,#eceded);--mute:light-dark(#5c6066,#9aa0a6);--line:light-dark(#cfd2d6,#2e3135);--acc:#ff4f00;--blue:#1688d6;--red:#d93025;--yel:#e8a400}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Geist,"Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:8px 12px;min-height:40px;cursor:pointer}
+button:hover{border-color:var(--ink)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+input[type=text],input[type=number],select{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:6px 8px;font-size:16px;min-height:38px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:#111;color:#f2f2f2;padding:18px clamp(16px,3vw,32px) 16px;display:flex;flex-wrap:wrap;gap:12px 28px;align-items:end;justify-content:space-between}
+header h1{margin:0;font-size:clamp(24px,3.2vw,34px);line-height:1.05;font-weight:600}
+header p{margin:6px 0 0;color:#b9bcc0;font-size:14px}
+.steps{display:flex;gap:4px;flex-wrap:wrap}
+.steps span{font-size:13px;padding:5px 10px;border-radius:99px;background:#26282b;color:#9a9ea3}
+.steps span.on{background:var(--acc);color:#fff}.steps span.done{background:#3a3d41;color:#e6e6e6}
+</style>
+<header>
+  <div><h1>全錄影片分單元剪輯</h1><p>依「影片剪輯規範 SOP」：切單元、遮工具列、刪停頓、統一音量，輸出 1920×1080 MP4。影片只在你的電腦上處理。</p></div>
+  <div class="steps" id="steps"><span class="on">1 載入影片</span><span>2 自動分析</span><span>3 確認調整</span><span>4 輸出</span></div>
+</header>
+
+<style>
+main{max-width:1500px;margin:0 auto;padding:16px clamp(12px,2vw,24px) 40px;display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px}
+@media(max-width:980px){main{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+#stage{position:relative;background:#000;border-radius:12px 12px 0 0;overflow:hidden;aspect-ratio:16/9}
+#vid{width:100%;height:100%;display:block;object-fit:contain}
+#ov{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#drop{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#ddd;border:2px dashed #555;border-radius:12px;margin:14px;cursor:pointer;padding:16px}
+#drop.hot{border-color:var(--acc);background:#ff4f0014}
+#drop b{display:block;font-size:22px;color:#fff;margin-bottom:6px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}
+.bar .t{font-variant-numeric:tabular-nums;font-weight:500;margin-inline-end:auto}
+#tl{display:block;width:100%;height:84px;cursor:pointer;border-top:1px solid var(--line)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;padding:8px 12px 12px;font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-inline-end:5px}
+#status{padding:10px 12px;border-top:1px solid var(--line);font-size:14px;color:var(--mute);display:flex;gap:10px;align-items:center}
+#prog{flex:1;height:6px;background:var(--line);border-radius:3px;overflow:hidden;display:none}
+#prog div{height:100%;width:0;background:var(--acc)}
+</style>
+<main>
+<section>
+  <div class="card">
+    <div id="stage">
+      <video id="vid" playsinline preload="auto"></video>
+      <canvas id="ov"></canvas>
+      <label id="drop" for="file"><span><b>把全錄影片拖進來</b>或點這裡選檔（MP4／MOV，H.264）<br><small>請用電腦版 Chrome 或 Edge 開啟</small></span></label>
+      <input type="file" id="file" accept="video/mp4,video/quicktime,.mp4,.mov" hidden>
+    </div>
+    <div class="bar">
+      <span class="t" id="tnow">0:00.0 / 0:00.0</span>
+      <button id="bBack" title="倒退 5 秒" aria-label="倒退 5 秒">−5s</button>
+      <button id="bPrev" title="上一格" aria-label="上一格">‹</button>
+      <button id="bPlay" class="pri" style="min-width:76px">播放</button>
+      <button id="bNext" title="下一格" aria-label="下一格">›</button>
+      <button id="bFwd" title="前進 5 秒" aria-label="前進 5 秒">+5s</button>
+    </div>
+    <canvas id="tl" aria-label="時間軸"></canvas>
+    <div class="legend"><span><i style="background:var(--blue)"></i>單元頁（藍色比例）</span><span><i style="background:var(--acc)"></i>切點</span><span><i style="background:var(--red)"></i>刪除</span><span><i style="background:var(--yel)"></i>停頓候選</span></div>
+    <div id="status"><span id="stxt">尚未載入影片</span><div id="prog"><div></div></div></div>
+  </div>
+</section>
+
+<style>
+aside{display:flex;flex-direction:column;gap:12px}
+.tabs{display:flex;gap:4px;padding:6px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{border:0;background:transparent;white-space:nowrap;flex:none}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--panel)}
+.pane{padding:12px 14px 16px;display:none}.pane.on{display:block}
+.pane h3{font-size:15px;margin:14px 0 6px}.pane h3:first-child{margin-top:0}
+.hint{font-size:13px;color:var(--mute);margin:4px 0 10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.item{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0;display:grid;grid-template-columns:132px minmax(0,1fr);gap:10px}
+.item img{width:132px;aspect-ratio:16/9;object-fit:cover;border-radius:6px;background:#000;cursor:pointer}
+.item .h{font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.item .s{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.item input[type=text]{width:100%}
+.item.off{opacity:.5}
+.mini{min-height:34px;padding:4px 9px;font-size:13px}
+.lst{list-style:none;padding:0;margin:0}
+.lst li{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;font-size:14px}
+.lst li span{margin-inline-end:auto}
+.tin{width:92px}
+label.ck{display:flex;gap:8px;align-items:flex-start;margin:8px 0}
+label.ck input{width:18px;height:18px;margin-top:2px;accent-color:var(--acc)}
+.out li{display:block}
+.pbar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin:6px 0}
+.pbar div{height:100%;background:var(--acc);width:0}
+.empty{color:var(--mute);font-size:14px;padding:6px 0}
+</style>
+<aside>
+  <div class="card">
+    <div class="tabs" role="tablist" id="tabs">
+      <button role="tab" aria-selected="true" data-p="pU">單元切點</button>
+      <button role="tab" aria-selected="false" data-p="pI">畫面檢查 <span id="iCount"></span></button>
+      <button role="tab" aria-selected="false" data-p="pD">刪除片段</button>
+      <button role="tab" aria-selected="false" data-p="pM">遮罩</button>
+      <button role="tab" aria-selected="false" data-p="pO">聲音與輸出</button>
+    </div>
+
+    <div class="pane on" id="pU">
+      <p class="hint">分析完會請 Claude 看過每個不同的畫面，再依老師實際上到的單元或段落（例如段考複習題）決定切成幾支；目錄上有、但沒上到的單元不會切。切點會往前對齊到老師停頓的地方；若切點落在筆記頁上，輸出時會用單元頁畫面蓋住那幾秒。</p>
+      <div class="row">
+        <label>辨識方式
+          <select id="mode"><option value="claude">Claude 看畫面（依實際上到的單元／段落）</option><option value="blue">本機：藍色色帶比例</option><option value="tpl">本機：和範本畫面比對</option></select></label>
+        <label id="thL">門檻 <input type="number" id="th" class="tin" step="1" min="1" max="99" value="20"> %</label>
+      </div>
+      <div class="row">
+        <button class="mini" id="bTpl" disabled>把目前畫面設為範本</button>
+        <button class="mini" id="bRedet" disabled>重新偵測</button>
+        <button class="mini" id="bAddCut" disabled>在目前時間加切點</button>
+      </div>
+      <label class="ck"><input type="checkbox" id="fromStart" checked><span>第一支影片從片頭開始（包含單元 1 之前的封面頁）</span></label>
+      <div id="cuts"><p class="empty">載入影片後會在這裡列出每一支要輸出的影片。</p></div>
+    </div>
+
+    <div class="pane" id="pI">
+      <h3>跟上課無關的畫面</h3>
+      <p class="hint">Claude 會找出錄影軟體視窗、廣告、桌面、工作列、網址列、通知等不該出現的東西。整個畫面都不是在上課的會建議「刪除這段」；上課照常、只是多了一個視窗的會「補成乾淨畫面」——用視窗關掉後的畫面把那塊貼回去，看起來就像沒出現過。可以逐一改。</p>
+      <div class="row"><button class="mini" id="bReview" disabled>重新請 Claude 檢查畫面</button></div>
+      <div id="issues"><p class="empty">分析後顯示</p></div>
+      <p class="hint">送去檢查的是影片畫面的縮圖拼貼（不含聲音），用的是你自己的 Claude 帳號額度，第一次會請你同意。</p>
+    </div>
+
+    <div class="pane" id="pD">
+      <h3>要刪除的片段</h3>
+      <p class="hint">派發人員標的秒數填在這裡。起點、終點會自動對齊到附近的停頓，避免切到老師說話。</p>
+      <div class="row">
+        <input type="text" id="dA" class="tin" placeholder="起 3:20" aria-label="刪除起點">
+        <input type="text" id="dB" class="tin" placeholder="迄 3:45" aria-label="刪除終點">
+        <button class="mini" id="bDA">起點＝目前時間</button>
+        <button class="mini" id="bDB">終點＝目前時間</button>
+        <button class="mini pri" id="bDAdd">加入</button>
+      </div>
+      <label class="ck"><input type="checkbox" id="snapDel" checked><span>自動對齊到停頓</span></label>
+      <ul class="lst" id="dels"></ul>
+      <h3>停頓候選（可能是喝水、離開）</h3>
+      <p class="hint">超過 <input type="number" id="pmin" class="tin" style="width:64px" value="4" min="1" step="0.5"> 秒沒有聲音的段落。點「看」跳過去確認，要刪再按「刪除」。</p>
+      <ul class="lst" id="pauses"><li class="empty">分析後顯示</li></ul>
+    </div>
+
+    <div class="pane" id="pM">
+      <h3>黑色遮罩</h3>
+      <p class="hint">SOP：畫面只能有教材及老師。按「畫遮罩」後在預覽畫面上拖曳框出電子書工具列、網址列。設定會記住，下次直接套用。</p>
+      <div class="row">
+        <button class="mini pri" id="bDraw" disabled>畫遮罩</button>
+        <button class="mini" id="bSlide" disabled>重新框選教材區域</button>
+      </div>
+      <ul class="lst" id="masks"></ul>
+      <p class="hint">藍色虛線是「教材區域」，用來辨識單元頁，也是蓋住筆記頁時貼圖的位置。</p>
+    </div>
+
+    <div class="pane" id="pO">
+      <h3>聲音（對應 Premiere Essential Sound）</h3>
+      <label class="ck"><input type="checkbox" id="aLev" checked><span>音量自動統一（Auto-Match）：前後大小聲拉平</span></label>
+      <label class="ck"><input type="checkbox" id="aNr" checked><span>降低底噪（Repair Noise）</span></label>
+      <label class="ck"><input type="checkbox" id="aHum" checked><span>去低頻與 60Hz 嗡嗡聲（Rumble／DeHum）</span></label>
+      <label class="ck"><input type="checkbox" id="aLim" checked><span>防爆音：峰值壓在 −6 dB 以下、平均約 −18 dB</span></label>
+      <h3>輸出</h3>
+      <div class="row"><label>畫質 <select id="br"><option value="2500000">標準（2.5 Mbps）</option><option value="4000000" selected>清晰（4 Mbps）</option><option value="6000000">高（6 Mbps）</option></select></label></div>
+      <button class="pri" id="bExport" disabled style="width:100%">開始輸出所有影片</button>
+      <ul class="lst out" id="outs"></ul>
+    </div>
+  </div>
+</aside>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/mp4box@0.5.4/dist/mp4box.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const vid = $('#vid'), ov = $('#ov'), tl = $('#tl');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fmt = t => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); };
+const parseT = str => { const p = String(str).trim().split(':').map(Number); if (!p.length || p.some(isNaN)) return NaN; return p.reduce((a, b) => a * 60 + b, 0); };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const SW = 64, SH = 36, STEP = 0.25; // analysis sample size & interval
+
+const S = {
+  file: null, dur: 0, W: 0, H: 0, fps: 30,
+  v: null, a: null, vcfg: null, acfg: null,
+  samples: [], times: [], blue: [], score: [], tpl: null,
+  pcm: null, sr: 48000, env: null, envHop: 0.02, silThr: -50, sil: [],
+  slide: { x: 0, y: 0, w: 1, h: 1 }, masks: [], cuts: [], dels: [], pauses: [],
+  analysed: false, busy: false, drawMode: null,
+  states: [], issues: [], cunits: null, reviewed: false
+};
+
+// ---------- persisted settings ----------
+function saveCfg() { try { localStorage.setItem('cutterCfg', JSON.stringify({ masks: S.masks, slide: S.slideUser ? S.slide : null, th: $('#th').value, mode: $('#mode').value })); } catch (e) { } }
+function loadCfg() { try { const c = JSON.parse(localStorage.getItem('cutterCfg') || 'null'); if (!c) return; if (Array.isArray(c.masks)) S.masks = c.masks; if (c.slide) { S.slide = c.slide; S.slideUser = true; } if (c.th) $('#th').value = c.th; if (c.mode) $('#mode').value = c.mode; } catch (e) { } }
+loadCfg();
+
+// ---------- status ----------
+function status(t, p) { $('#stxt').textContent = t; const pr = $('#prog'); if (p == null) pr.style.display = 'none'; else { pr.style.display = 'block'; pr.firstElementChild.style.width = (Math.max(0, Math.min(1, p)) * 100).toFixed(1) + '%'; } }
+function step(n) { [...$('#steps').children].forEach((s, i) => { s.className = i < n ? 'done' : i === n ? 'on' : ''; }); }
+
+// ---------- tabs ----------
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; for (const x of $('#tabs').children) x.setAttribute('aria-selected', x === b); for (const p of document.querySelectorAll('.pane')) p.classList.toggle('on', p.id === b.dataset.p); });
+
+// ---------- MP4 parsing ----------
+async function readBoxes(file) {
+  let pos = 0; const out = [];
+  while (pos + 8 <= file.size) {
+    const dv = new DataView(await file.slice(pos, pos + 16).arrayBuffer());
+    let size = dv.getUint32(0); const type = String.fromCharCode(dv.getUint8(4), dv.getUint8(5), dv.getUint8(6), dv.getUint8(7));
+    if (size === 1) size = Number(dv.getBigUint64(8)); else if (size === 0) size = file.size - pos;
+    if (size < 8) break; out.push({ type, pos, size }); pos += size;
+  }
+  return out;
+}
+async function parseMp4(file) {
+  const boxes = await readBoxes(file);
+  const moov = boxes.find(b => b.type === 'moov'); if (!moov) throw new Error('這個檔案不是標準 MP4（找不到 moov）');
+  const ftyp = boxes.find(b => b.type === 'ftyp');
+  const parts = []; if (ftyp) parts.push(await file.slice(ftyp.pos, ftyp.pos + ftyp.size).arrayBuffer());
+  parts.push(await file.slice(moov.pos, moov.pos + moov.size).arrayBuffer());
+  const mp4 = MP4Box.createFile(); let info = null, perr = null;
+  mp4.onReady = i => info = i; mp4.onError = e => perr = e;
+  let off = 0; for (const p of parts) { p.fileStart = off; off += p.byteLength; mp4.appendBuffer(p); }
+  mp4.flush(); if (perr || !info) throw new Error('無法解析影片資訊：' + (perr || '未知'));
+  return { mp4, info };
+}
+function trackData(mp4, tr) {
+  const trak = mp4.getTrackById(tr.id), tsc = trak.mdia.mdhd.timescale; let shift = 0;
+  try { const en = (trak.edts.elst.entries || []).find(x => x.media_time >= 0); if (en) shift = en.media_time; } catch (e) { }
+  const samples = trak.samples.map(s => ({ off: s.offset, size: s.size, ts: (s.cts - shift) / tsc, dts: (s.dts - shift) / tsc, dur: s.duration / tsc, key: s.is_sync }));
+  return { entry: trak.mdia.minf.stbl.stsd.entries[0], samples, codec: tr.codec, tr };
+}
+function vDesc(entry) { const box = entry.avcC || entry.hvcC || entry.vpcC || entry.av1C; if (!box) return undefined; const DS = MP4Box.DataStream || window.DataStream; const s = new DS(undefined, 0, DS.BIG_ENDIAN); box.write(s); return new Uint8Array(s.buffer, 8); }
+function aDesc(entry) { try { return new Uint8Array(entry.esds.esd.descs[0].descs[0].data); } catch (e) { return undefined; } }
+class Reader {
+  constructor(f) { this.f = f; this.ws = 0; this.buf = null; }
+  async get(s) {
+    if (!this.buf || s.off < this.ws || s.off + s.size > this.ws + this.buf.byteLength) {
+      this.ws = s.off; this.buf = new Uint8Array(await this.f.slice(s.off, Math.min(this.f.size, s.off + Math.max(8 << 20, s.size))).arrayBuffer());
+    }
+    return this.buf.subarray(s.off - this.ws, s.off - this.ws + s.size);
+  }
+}
+
+// decode video frames with timestamp in [a,b]; onFrame(frame,t) must not close the frame
+async function decodeRange(a, b, onFrame, throttle) {
+  const sm = S.v.samples; let k = 0;
+  for (let i = 0; i < sm.length; i++) { if (sm[i].dts > a + 0.001) break; if (sm[i].key && sm[i].ts <= a + 0.001) k = i; }
+  let err = null; const R = new Reader(S.file);
+  const dec = new VideoDecoder({ output: f => { const t = f.timestamp / 1e6; try { if (!err && t >= a - 1e-4 && t <= b + 1e-4) onFrame(f, t); } catch (e) { err = e; } f.close(); }, error: e => err = e });
+  dec.configure(S.vcfg);
+  for (let j = k; j < sm.length; j++) {
+    const s = sm[j]; if (s.dts > b + 0.001) break; if (err) break;
+    const data = await R.get(s);
+    dec.decode(new EncodedVideoChunk({ type: s.key ? 'key' : 'delta', timestamp: Math.round(s.ts * 1e6), duration: Math.round(s.dur * 1e6), data }));
+    while (dec.decodeQueueSize > 10 || (throttle && throttle())) await sleep(1);
+  }
+  if (!err) await dec.flush().catch(e => err = err || e);
+  try { dec.close(); } catch (e) { }
+  if (err) throw err;
+}
+
+// ---------- audio ----------
+async function decodeAudio(onP) {
+  const A = S.a, sr = S.acfg.sampleRate; S.sr = sr;
+  const pcm = new Float32Array(Math.ceil((S.dur + 2) * sr)); let err = null, done = 0;
+  const dec = new AudioDecoder({
+    output: d => {
+      try {
+        const n = d.numberOfFrames, ch = d.numberOfChannels, at = Math.round(d.timestamp / 1e6 * sr), tmp = new Float32Array(n);
+        const acc = new Float32Array(n);
+        for (let c = 0; c < ch; c++) { d.copyTo(tmp, { planeIndex: c, format: 'f32-planar' }); for (let i = 0; i < n; i++) acc[i] += tmp[i]; }
+        const g = 1 / ch; for (let i = 0; i < n; i++) { const p = at + i; if (p >= 0 && p < pcm.length) pcm[p] = acc[i] * g; }
+      } catch (e) { err = e; } d.close();
+    }, error: e => err = e
+  });
+  dec.configure(S.acfg);
+  const R = new Reader(S.file), sm = A.samples;
+  for (let j = 0; j < sm.length; j++) {
+    if (err) break; const s = sm[j], data = await R.get(s);
+    dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(s.ts * 1e6), duration: Math.round(s.dur * 1e6), data }));
+    while (dec.decodeQueueSize > 50) await sleep(1);
+    if (j % 500 === 0) onP(j / sm.length);
+  }
+  if (!err) await dec.flush().catch(e => err = e);
+  try { dec.close(); } catch (e) { }
+  if (err) throw err;
+  S.pcm = pcm;
+  // envelope in dB per 20 ms
+  const hop = Math.round(sr * S.envHop), n = Math.floor(pcm.length / hop), env = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0; const o = i * hop; for (let j = 0; j < hop; j++) { const v = pcm[o + j]; s += v * v; } env[i] = 10 * Math.log10(s / hop + 1e-10); }
+  S.env = env;
+  const live = Math.min(n, Math.floor(S.dur / S.envHop)), sorted = Array.from(env.subarray(0, live)).sort((x, y) => x - y);
+  const floor = sorted[Math.floor(live * 0.1)] ?? -60, speech = sorted[Math.floor(live * 0.7)] ?? -20;
+  S.floor = floor; S.silThr = floor + Math.max(4, 0.3 * (speech - floor));
+  S.sil = runs(i => env[i] < S.silThr, live, S.envHop).filter(r => r.b - r.a >= 0.25);
+}
+function runs(pred, n, hop) { const out = []; let s = -1; for (let i = 0; i <= n; i++) { const on = i < n && pred(i); if (on && s < 0) s = i; else if (!on && s >= 0) { out.push({ a: s * hop, b: i * hop }); s = -1; } } return out; }
+function quietPoint(t, back, fwd) { // best cut near t: inside nearest silence, else lowest energy
+  const c = S.sil.filter(r => r.b >= t - back && r.a <= t + fwd);
+  if (c.length) { const r = c.reduce((p, q) => (Math.abs((q.a + q.b) / 2 - t) < Math.abs((p.a + p.b) / 2 - t) ? q : p)); return r.b - r.a > 1 ? Math.max(r.a, r.b - 0.4) : (r.a + r.b) / 2; }
+  if (!S.env) return t; const h = S.envHop, i0 = Math.max(0, Math.floor((t - back) / h)), i1 = Math.min(S.env.length - 10, Math.floor((t + fwd) / h)); let best = t, bv = 1e9;
+  for (let i = i0; i <= i1; i++) { let s = 0; for (let j = 0; j < 10; j++) s += S.env[i + j]; if (s < bv) { bv = s; best = (i + 5) * h; } }
+  return best;
+}
+
+// ---------- analysis ----------
+const sc = document.createElement('canvas'); sc.width = SW; sc.height = SH; const sctx = sc.getContext('2d', { willReadFrequently: true });
+async function grabFrame(t, w, h) { // via the <video> element
+  await seekTo(t); const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(vid, 0, 0, w, h); return c;
+}
+function seekTo(t) {
+  t = Math.max(0, Math.min(S.dur - 0.05, t)); if (Math.abs(vid.currentTime - t) < 0.002) return Promise.resolve();
+  return new Promise(r => { let got = 0, end = false; const fin = () => { if (end) return; end = true; vid.removeEventListener('seeked', sk); r(); };
+    const need = vid.requestVideoFrameCallback ? 2 : 1; const one = () => { if (++got >= need) fin(); };
+    const sk = () => one(); vid.addEventListener('seeked', sk); if (need === 2) vid.requestVideoFrameCallback(one);
+    vid.currentTime = t; setTimeout(fin, 2500); });
+}
+function detectSlide(c) {
+  const w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data, br = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) br[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3 > 195 ? 1 : 0;
+  const longest = (n, f) => { const on = []; for (let i = 0; i < n; i++) on.push(f(i)); const gap = Math.round(n * 0.08); for (let i = 0; i < n; i++) if (!on[i]) { let j = i; while (j < n && !on[j]) j++; if (i > 0 && j < n && j - i <= gap) for (let k = i; k < j; k++) on[k] = true; i = j; }
+    let bs = 0, bl = 0, s = -1; for (let i = 0; i <= n; i++) { if (i < n && on[i]) { if (s < 0) s = i; } else if (s >= 0) { if (i - s > bl) { bl = i - s; bs = s; } s = -1; } } return [bs, bl]; };
+  const [x0, xl] = longest(w, x => { let s = 0; for (let y = 0; y < h; y++) s += br[y * w + x]; return s / h > 0.4; });
+  if (xl < w * 0.3) return null;
+  const [y0, yl] = longest(h, y => { let s = 0; for (let x = x0; x < x0 + xl; x++) s += br[y * w + x]; return s / xl > 0.4; });
+  if (yl < h * 0.3) return null;
+  return { x: x0 / w, y: y0 / h, w: xl / w, h: yl / h };
+}
+function blueRatio(px) {
+  const r = S.slide, x0 = Math.floor(r.x * SW), x1 = Math.ceil((r.x + r.w) * SW), y0 = Math.floor(r.y * SH), y1 = Math.ceil((r.y + r.h) * SH); let n = 0, c = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * SW + x) * 3, R = px[i], G = px[i + 1], B = px[i + 2]; n++; if (B > 130 && B - R > 50 && B - G > 10) c++; }
+  return n ? c / n : 0;
+}
+function tplScore(px) {
+  if (!S.tpl) return 0; const r = S.slide, x0 = Math.floor(r.x * SW), x1 = Math.ceil((r.x + r.w) * SW), y0 = Math.floor(r.y * SH), y1 = Math.ceil((r.y + r.h) * SH); let n = 0, d = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (let k = 0; k < 3; k++) { const i = (y * SW + x) * 3 + k; d += Math.abs(px[i] - S.tpl[i]); n++; }
+  return n ? 1 - d / n / 255 * 4 : 0;
+}
+async function analyse() {
+  S.busy = true; step(1); lock();
+  try {
+    status('解析聲音中…', 0); await decodeAudio(p => status('解析聲音中… ' + Math.round(p * 100) + '%', p * 0.25));
+    if (!S.slideUser) { // brightest pixel over several frames, so text and pictures on one page don't break the slide area
+      const acc = document.createElement('canvas'); acc.width = 480; acc.height = 270; const ax = acc.getContext('2d', { willReadFrequently: true }); ax.globalCompositeOperation = 'lighten';
+      for (const f of [0.15, 0.35, 0.55, 0.75, 0.9]) { await seekTo(S.dur * f); ax.drawImage(vid, 0, 0, 480, 270); }
+      S.slide = detectSlide(acc) || { x: 0, y: 0, w: 1, h: 1 }; await seekTo(0);
+    }
+    S.samples = []; S.times = []; let next = 0; const t0 = performance.now();
+    await decodeRange(0, S.dur, (f, t) => {
+      if (t + 1e-6 < next) return; next = t + STEP;
+      sctx.drawImage(f, 0, 0, SW, SH); const d = sctx.getImageData(0, 0, SW, SH).data, px = new Uint8Array(SW * SH * 3);
+      for (let i = 0, j = 0; i < d.length; i += 4) { px[j++] = d[i]; px[j++] = d[i + 1]; px[j++] = d[i + 2]; }
+      S.samples.push(px); S.times.push(t);
+      if (S.times.length % 40 === 0) { const el = (performance.now() - t0) / 1000, p = t / S.dur, eta = p > 0.02 ? el / p * (1 - p) : 0; status('辨識畫面中… ' + Math.round(p * 100) + '%' + (eta ? '，約剩 ' + Math.ceil(eta / 60) + ' 分鐘' : ''), 0.25 + p * 0.65); }
+    });
+    S.analysed = true; computeStates(); computePauses();
+    await claudeReview();
+    detect(); renderIssues();
+    status('分析完成：切成 ' + segments().length + ' 支影片' + (S.issues.length ? '、' + S.issues.length + ' 處不相關畫面（見「畫面檢查」）' : '') + '。確認後到「聲音與輸出」輸出。'); step(2);
+  } catch (e) { console.error(e); status('分析失敗：' + (e.message || e)); }
+  S.busy = false; lock(); drawOv(); drawTl();
+}
+
+function detect() {
+  if (!S.analysed) return;
+  const mode = $('#mode').value, th = Number($('#th').value) / 100;
+  $('#thL').style.display = mode === 'claude' ? 'none' : '';
+  S.blue = S.samples.map(blueRatio);
+  if (mode === 'claude') { detectClaude(); return; } S.score = mode === 'tpl' ? S.samples.map(tplScore) : S.blue;
+  const thr = mode === 'tpl' ? Math.max(0.5, th < 0.5 ? 0.85 : th) : th;
+  const hit = S.score.map(v => v >= thr), rs = [];
+  let s = -1, gap = 0;
+  for (let i = 0; i <= hit.length; i++) {
+    if (i < hit.length && hit[i]) { if (s < 0) s = i; gap = 0; }
+    else if (s >= 0) { gap++; if (gap * STEP > 1 || i === hit.length) { const e = i - gap; if ((e - s + 1) * STEP >= 1) rs.push({ a: S.times[s], i: s }); s = -1; gap = 0; } }
+  }
+  const keep = []; for (const r of rs) { if (!keep.length || r.a - keep[keep.length - 1].a > 30) keep.push(r); }
+  const old = S.cuts; S.cuts = keep.map((r, n) => {
+    const tT = r.a, cut = Math.min(tT + 0.3, quietPoint(tT, 6, 0.3));
+    const prev = old.find(o => Math.abs(o.tTitle - tT) < 2);
+    return { tTitle: tT, cut, on: true, ratio: S.blue[r.i], thumb: prev ? prev.thumb : null, name: prev ? prev.name : '', auto: true };
+  });
+  renderCuts(); makeThumbs();
+}
+// ---------- distinct screens ("states") ----------
+function computeStates() {
+  const n = S.samples.length, cells = SW * SH; if (!n) { S.states = []; return; }
+  const dif = (a, b, c) => { const i = c * 3; return Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); };
+  const chg = new Uint32Array(cells); for (let k = 1; k < n; k++) for (let c = 0; c < cells; c++) if (dif(S.samples[k - 1], S.samples[k], c) > 60) chg[c]++;
+  const live0 = new Uint8Array(cells); for (let c = 0; c < cells; c++) live0[c] = chg[c] > (n - 1) * 0.12 ? 1 : 0;
+  const live = new Uint8Array(cells); for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) { let on = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < SH && xx >= 0 && xx < SW && live0[yy * SW + xx]) on = 1; } live[y * SW + x] = on; }
+  let still = 0; for (let c = 0; c < cells; c++) if (!live[c]) still++;
+  S.live = live;
+  let frac = 0.015, st;
+  for (let tries = 0; tries < 5; tries++) {
+    st = [{ a: S.times[0], i0: 0 }]; let ref = 0;
+    for (let k = 1; k < n; k++) { let m = 0; const A = S.samples[ref], B = S.samples[k]; for (let c = 0; c < cells; c++) if (!live[c] && dif(A, B, c) > 60) m++; if (m > frac * still) { st.push({ a: S.times[k], i0: k }); ref = k; } }
+    if (st.length <= 240) break; frac *= 2;
+  }
+  st.forEach((x, i) => x.b = i + 1 < st.length ? st[i + 1].a : S.dur);
+  S.states = st.filter((x, i) => x.b - x.a >= 0.5 || i === 0);
+  S.states.forEach((x, i) => x.b = i + 1 < S.states.length ? S.states[i + 1].a : S.dur);
+}
+
+// ---------- Claude looks at the screens ----------
+let sampleFn; async function getSample() { if (sampleFn !== undefined) return sampleFn; try { sampleFn = (window.claude && window.claude.use) ? await window.claude.use('sample') : null; } catch (e) { sampleFn = null; } return sampleFn; }
+const PROMPT = (lo, hi) => `你在幫忙剪輯一支老師線上教學的全錄影片。附上的圖是影片中依時間順序出現的不同畫面，拼成縮圖，每格左上角有黃底黑字編號（例如 #12）。這次要判斷的編號是 #${lo} 到 #${hi}。
+正常的上課畫面只該有：投影片或電子書教材、老師的鏡頭小視窗，以及上課平台本身的翻頁箭頭、靜音圖示。
+
+請逐格判斷：
+1. kind：這一頁是什麼
+   - "toc"：目錄或課程大綱，列出好幾個單元或段落（只是預告，不代表有上）
+   - "unit"：單元封面或標題頁，例如寫著「單元 1 ○○○」「第二單元」
+   - "section"：單元以外的大段落開頭，例如「段考複習題」「課後練習」「綜合練習」「習作」「小試身手」
+   - "content"：一般內容頁，包含「重點 1」這類小標題頁、表格、圖、題目
+   - "other"：封面、片頭片尾、看不出來
+2. title：頁面上最大的標題文字，二十字以內，看不清楚就空字串。
+3. junk：畫面上有沒有跟上課無關的東西，例如錄影軟體視窗（oCam、OBS 等）、廣告、電腦桌面、工作列、瀏覽器網址列或分頁、電子書的畫筆工具列、聊天輸入框（「說點什麼」）、通知或彈出視窗、其他程式。有的話 what 用十個字以內描述；action 填 "delete"（整個畫面不是在上課，例如還沒開始上課、正在操作軟體、教材被大面積擋住）或 "mask"（上課照常進行，只是邊角多了一塊東西，可以用黑色色塊蓋掉）；box 填那塊東西在這一格裡的位置 [左,上,右,下]，用 0 到 100 的百分比。
+
+只回 JSON 陣列，每一格一個物件，不要其他文字。例如：
+[{"i":12,"kind":"unit","title":"單元1 公民與公民德性","junk":false},{"i":13,"kind":"content","title":"重點3 基本的公民德性","junk":true,"what":"電子書工具列","action":"mask","box":[0,88,80,100]}]`;
+const PLAN = list => `下面是一支老師全錄教學影片裡，依時間順序出現的畫面清單（編號、開始時間、停留秒數、頁面種類、標題）。這支影片要切成幾支短片，每一支對應老師「實際有上到」的一個單元，或一個單元以外的大段落（例如段考複習題、課後練習）。
+
+規則：
+- 目錄頁只是預告。目錄上列了某個單元，但後面沒有出現它的封面或內容頁，就不要為它切一支。
+- 同一個單元裡的「重點」頁、表格、題目頁都屬於這個單元，不要切開。
+- 單元講完後接著做練習或複習題，練習／複習題自己一支。
+- 片頭、目錄這些在第一個單元前面的畫面，歸到第一支。
+- 寧可少切，不要把同一個單元切成兩支。
+
+畫面清單：
+${list}
+
+只回 JSON 陣列，依時間順序，每一支一個物件：start 是這一支第一個畫面的編號（第一支可以填它的單元封面編號），name 是這一支的名稱（例如「單元1 公民與公民德性」「段考複習題」）。例如：
+[{"start":3,"name":"單元1 公民與公民德性"},{"start":41,"name":"段考複習題"}]`;
+async function claudeReview() {
+  S.reviewed = false; S.cunits = null; S.issues = [];
+  const sample = await getSample(); let lim = null; if (sample) lim = await sample.limits().catch(() => null);
+  if (!sample || !lim || !lim.images) { if ($('#mode').value === 'claude') $('#mode').value = 'blue'; status('這個檢視不能請 Claude 看畫面，改用本機的藍色色帶辨識。'); return false; }
+  const st = S.states, TW = 640, TH = 360, per = 9, keep = vid.currentTime;
+  const tiles = [];
+  for (let i = 0; i < st.length; i++) {
+    const x = st[i], t = x.a + Math.min(1.2, (x.b - x.a) / 2); const c = await grabFrame(t, TW, TH); tiles.push(c);
+    const th = document.createElement('canvas'); th.width = 264; th.height = 148; th.getContext('2d').drawImage(c, 0, 0, 264, 148); x.thumb = th.toDataURL('image/jpeg', 0.7);
+    if (i % 5 === 0) status('準備畫面縮圖… ' + (i + 1) + ' / ' + st.length, 0.9 + 0.05 * i / st.length);
+  }
+  await seekTo(keep);
+  const sheets = [];
+  for (let k = 0; k < tiles.length; k += per) {
+    const cv = document.createElement('canvas'); cv.width = TW * 3; cv.height = TH * 3; const g = cv.getContext('2d'); g.fillStyle = '#888'; g.fillRect(0, 0, cv.width, cv.height);
+    for (let j = 0; j < per && k + j < tiles.length; j++) { const x = (j % 3) * TW, y = Math.floor(j / 3) * TH; g.drawImage(tiles[k + j], x + 2, y + 2, TW - 4, TH - 4); g.fillStyle = '#ffd400'; g.fillRect(x + 2, y + 2, 96, 48); g.fillStyle = '#000'; g.font = 'bold 36px sans-serif'; g.fillText('#' + (k + j), x + 10, y + 40); }
+    sheets.push({ lo: k, hi: Math.min(tiles.length, k + per) - 1, blob: await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.85)) });
+  }
+  const perCall = Math.max(1, Math.min(4, lim.images.maxCount)), res = [];
+  try {
+    for (let k = 0; k < sheets.length; k += perCall) {
+      const grp = sheets.slice(k, k + perCall); status('Claude 檢查畫面中… 第 ' + (k / perCall + 1) + ' / ' + Math.ceil(sheets.length / perCall) + ' 批', 0.95 + 0.05 * k / sheets.length);
+      const out = await sample.json(PROMPT(grp[0].lo, grp[grp.length - 1].hi), { images: grp.map(x => x.blob) });
+      if (Array.isArray(out)) res.push(...out);
+    }
+  } catch (e) {
+    console.error(e); const why = { not_granted: '沒有取得使用 Claude 的同意', rate_limited: 'Claude 使用次數暫時用完', sampling_disabled: '這個帳號不能使用 Claude' }[e.code] || ('Claude 檢查失敗（' + (e.code || e.message || e) + '）');
+    status(why + '，改用本機的藍色色帶辨識。'); if (!res.length) { if ($('#mode').value === 'claude') $('#mode').value = 'blue'; return false; }
+  }
+  for (const r of res) {
+    const i = Number(r && r.i); if (!(i >= 0 && i < st.length)) continue; const x = st[i];
+    x.kind = String(r.kind || (r.unit ? 'unit' : 'content')); x.unit = x.kind === 'unit' || !!r.unit; x.label = String(r.title || r.label || '').slice(0, 40);
+    if (r.junk) {
+      let box = Array.isArray(r.box) && r.box.length === 4 ? r.box.map(Number) : null; if (box && box.some(isNaN)) box = null;
+      const m = box ? { x: Math.max(0, box[0] / 100 - 0.02), y: Math.max(0, box[1] / 100 - 0.02) } : null; if (m) { m.w = Math.min(1, box[2] / 100 + 0.02) - m.x; m.h = Math.min(1, box[3] / 100 + 0.02) - m.y; }
+      S.issues.push({ si: i, si0: i, a: x.a, b: x.b, what: String(r.what || '不相關畫面').slice(0, 30), act: r.action === 'mask' && m ? 'patch' : 'delete', box: m, thumb: x.thumb });
+    }
+  }
+  // neighbouring screens with the same problem become one entry
+  const mg = []; for (const it of S.issues) { const p = mg[mg.length - 1]; if (p && p.si === it.si - 1 && p.act === it.act && (p.what === it.what || p.act === 'patch')) { p.b = it.b; p.si = it.si; if (p.box && it.box) { const x1 = Math.max(p.box.x + p.box.w, it.box.x + it.box.w), y1 = Math.max(p.box.y + p.box.h, it.box.y + it.box.h); p.box.x = Math.min(p.box.x, it.box.x); p.box.y = Math.min(p.box.y, it.box.y); p.box.w = x1 - p.box.x; p.box.h = y1 - p.box.y; } } else mg.push(it); } S.issues = mg;
+  for (const it of S.issues) if (it.box) refineIssue(it);
+  S.cunits = st.filter(x => x.kind === 'unit' || x.kind === 'section'); S.cplan = null;
+  // second pass: decide the split from the whole sequence, so only units that are really taught get their own video
+  try {
+    status('Claude 依實際上課內容決定怎麼切…', 0.99);
+    const list = st.map((x, i) => '#' + i + '  ' + fmt(x.a) + '  停留 ' + Math.round(x.b - x.a) + ' 秒  ' + (x.kind || '?') + '  ' + (x.label || '')).join('\n');
+    const plan = await sample.json(PLAN(list));
+    if (Array.isArray(plan)) { const p = plan.map(q => ({ si: Number(q.start), name: String(q.name || '').slice(0, 40) })).filter(q => q.si >= 0 && q.si < st.length).sort((a, b) => a.si - b.si); if (p.length) S.cplan = p; }
+  } catch (e) { console.error(e); }
+  S.reviewed = true; $('#mode').value = 'claude'; return true;
+}
+function detectClaude() {
+  const old = S.cuts, out = []; let prev = null;
+  if (S.cplan) {
+    for (const q of S.cplan) {
+      const x = S.states[q.si], tT = x.a; if (out.length && tT - out[out.length - 1].tTitle < 20) continue;
+      const cut = q.si === 0 ? 0 : Math.min(tT + 0.3, quietPoint(tT, 6, 0.3)), o = old.find(c => Math.abs((c.tTitle ?? -9) - tT) < 2);
+      out.push({ tTitle: tT, cut, on: true, ratio: 0, thumb: x.thumb || (o && o.thumb), name: o ? o.name : '', label: q.name || x.label, auto: true });
+    }
+    S.cuts = out; renderCuts(); makeThumbs(); return;
+  }
+  for (const x of (S.cunits || [])) {
+    const si = S.states.indexOf(x), adj = prev && S.states.indexOf(prev) === si - 1;
+    const same = out.some(o => o.label && x.label && o.label.replace(/\s/g, '') === x.label.replace(/\s/g, ''));
+    prev = x; if (adj || same || (out.length && x.a - out[out.length - 1].tTitle < 30)) continue;
+    const tT = x.a, cut = Math.min(tT + 0.3, quietPoint(tT, 6, 0.3)), o = old.find(q => Math.abs((q.tTitle ?? -9) - tT) < 2);
+    let k = 0; for (let i = 0; i < S.times.length; i++) if (Math.abs(S.times[i] - tT - 0.5) < Math.abs(S.times[k] - tT - 0.5)) k = i;
+    out.push({ tTitle: tT, cut, on: true, ratio: S.blue[k] || 0, thumb: x.thumb || (o && o.thumb), name: o ? o.name : '', label: x.label, auto: true });
+  }
+  S.cuts = out; renderCuts(); makeThumbs();
+}
+// find the window's exact edges and a clean frame, by comparing with the screen right after (or before) it
+function refineIssue(it) {
+  const st = S.states, n = S.samples.length, cells = SW * SH;
+  const next = st[it.si + 1], prev = it.si0 > 0 ? st[it.si0 - 1] : null; let kj, kc, cleanT;
+  if (next) { kc = Math.min(n - 1, next.i0 + 2); kj = Math.max(0, next.i0 - 1); cleanT = S.times[kc] + 0.1; }
+  else if (prev) { kc = Math.max(0, st[it.si0].i0 - 3); kj = Math.min(n - 1, st[it.si0].i0 + 1); cleanT = S.times[kc]; }
+  else return;
+  const J = S.samples[kj], C = S.samples[kc], dif = c => { const i = c * 3; return Math.abs(J[i] - C[i]) + Math.abs(J[i + 1] - C[i + 1]) + Math.abs(J[i + 2] - C[i + 2]); };
+  const b = it.box, ex = 0.08, X0 = Math.max(0, Math.floor((b.x - ex) * SW)), X1 = Math.min(SW - 1, Math.ceil((b.x + b.w + ex) * SW)), Y0 = Math.max(0, Math.floor((b.y - ex) * SH)), Y1 = Math.min(SH - 1, Math.ceil((b.y + b.h + ex) * SH));
+  let bx0 = 1e9, by0 = 1e9, bx1 = -1, by1 = -1, cnt = 0;
+  for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) { const c = y * SW + x; if (S.live && S.live[c]) continue; if (dif(c) > 60) { cnt++; bx0 = Math.min(bx0, x); by0 = Math.min(by0, y); bx1 = Math.max(bx1, x); by1 = Math.max(by1, y); } }
+  if (cnt >= 4) { const pad = 0.6; it.box = { x: Math.max(0, (bx0 - pad) / SW), y: Math.max(0, (by0 - pad) / SH) }; it.box.w = Math.min(1, (bx1 + 1 + pad) / SW) - it.box.x; it.box.h = Math.min(1, (by1 + 1 + pad) / SH) - it.box.y; }
+  // is the slide page the same once the window is gone? then the slide part can be copied too
+  const r = S.slide, B = it.box; let tot = 0, ch = 0;
+  for (let y = Math.floor(r.y * SH); y < Math.ceil((r.y + r.h) * SH); y++) for (let x = Math.floor(r.x * SW); x < Math.ceil((r.x + r.w) * SW); x++) { const fx = (x + 0.5) / SW, fy = (y + 0.5) / SH; if (fx > B.x && fx < B.x + B.w && fy > B.y && fy < B.y + B.h) continue; tot++; if (dif(y * SW + x) > 60) ch++; }
+  it.clean = { t: cleanT, same: tot > 0 && ch / tot < 0.02 };
+}
+function allPatches() { return S.issues.filter(i => i.act === 'patch' && i.box && i.clean).map(i => ({ ...i.box, from: i.a - 0.3, to: i.b + 0.3, clean: i.clean })); }
+function renderIssues() {
+  $('#iCount').textContent = S.issues.length ? '(' + S.issues.length + ')' : '';
+  const box = $('#issues');
+  if (!S.issues.length) { box.innerHTML = '<p class="empty">' + (S.reviewed ? 'Claude 沒有發現不相關的畫面。' : (S.analysed ? '這次沒有請 Claude 檢查畫面，可以自己用「遮罩」和「刪除片段」處理。' : '分析後顯示')) + '</p>'; return; }
+  box.innerHTML = S.issues.map((it, i) => `<div class="item${it.act === 'ignore' ? ' off' : ''}" data-i="${i}"><img src="${it.thumb || ''}" alt="有問題的畫面" data-act="see">
+    <div><div class="h">${esc(it.what)}</div><div class="s">${fmt(it.a)} – ${fmt(it.b)}（${(it.b - it.a).toFixed(1)} 秒）${it.act === 'patch' ? (it.clean && it.clean.same ? '・用視窗消失後同一頁的畫面補上' : '・背景用乾淨畫面補，教材部分用周圍顏色填') : ''}</div>
+    <div class="row"><select data-act="act" aria-label="處理方式">${it.box && it.clean ? `<option value="patch"${it.act === 'patch' ? ' selected' : ''}>補成乾淨畫面</option>` : ''}<option value="delete"${it.act === 'delete' ? ' selected' : ''}>刪除這段</option>${it.box ? `<option value="mask"${it.act === 'mask' ? ' selected' : ''}>黑色遮罩蓋住</option>` : ''}<option value="ignore"${it.act === 'ignore' ? ' selected' : ''}>不處理</option></select><button class="mini" data-act="see">看</button></div></div></div>`).join('');
+}
+$('#issues').addEventListener('click', e => { const t = e.target.closest('[data-act=see]'); if (!t) return; const it = S.issues[+t.closest('.item').dataset.i]; seekTo(it.a + Math.min(1, (it.b - it.a) / 2)); });
+$('#issues').addEventListener('change', e => { const t = e.target; if (t.dataset.act !== 'act') return; S.issues[+t.closest('.item').dataset.i].act = t.value; renderIssues(); renderCuts(); drawTl(); drawOv(); });
+$('#bReview').onclick = async () => { if (S.busy) return; S.busy = true; lock(); try { await claudeReview(); detect(); renderIssues(); status('Claude 檢查完成：切成 ' + segments().length + ' 支、' + S.issues.length + ' 處不相關畫面。'); } catch (e) { status('檢查失敗：' + (e.message || e)); } S.busy = false; lock(); drawTl(); };
+function allDels() { return S.dels.concat(S.issues.filter(i => i.act === 'delete').map(i => ({ a: i.a, b: i.b }))); }
+function allMasks() { return S.masks.concat(S.issues.filter(i => i.act === 'mask' && i.box).map(i => ({ ...i.box, from: i.a - 0.3, to: i.b + 0.3 }))); }
+async function makeThumbs() {
+  const keepT = vid.currentTime;
+  for (const c of S.cuts) { if (c.thumb) continue; const cv = await grabFrame((c.tTitle ?? c.cut) + 0.5, 264, 148); c.thumb = cv.toDataURL('image/jpeg', 0.7); renderCuts(); }
+  await seekTo(keepT);
+}
+function computePauses() {
+  const m = Number($('#pmin').value) || 4; S.pauses = S.sil.filter(r => r.b - r.a >= m); renderPauses(); drawTl();
+}
+
+// ---------- segments ----------
+function baseName() { return (S.file ? S.file.name.replace(/\.[^.]+$/, '') : '影片').replace(/[^\p{L}\p{N} ._-]/gu, ' ').trim(); }
+function segments() {
+  const cs = S.cuts.filter(c => c.on).sort((a, b) => a.cut - b.cut); const out = [];
+  cs.forEach((c, i) => { const a = (i === 0 && $('#fromStart').checked) ? 0 : c.cut, b = i + 1 < cs.length ? cs[i + 1].cut : S.dur; if (b - a > 1) out.push({ a, b, c, n: i + 1 }); });
+  if (!out.length && S.dur) out.push({ a: 0, b: S.dur, c: null, n: 1 });
+  return out;
+}
+function keptRanges(a, b) { let r = [{ a, b }]; for (const d of allDels()) { const nr = []; for (const x of r) { if (d.b <= x.a || d.a >= x.b) { nr.push(x); continue; } if (d.a > x.a) nr.push({ a: x.a, b: d.a }); if (d.b < x.b) nr.push({ a: d.b, b: x.b }); } r = nr; } return r.filter(x => x.b - x.a > 0.05); }
+function segName(sg) { const c = sg.c; return (c && c.name) || (baseName() + '_' + ((c && c.label) ? c.label.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() : '單元' + sg.n)); }
+
+function renderCuts() {
+  const box = $('#cuts');
+  if (!S.cuts.length) { box.innerHTML = S.analysed ? '<p class="empty">沒有找到單元頁。可以調低門檻、改用範本比對，或在目前時間手動加切點。整支影片會輸出成 1 支。</p>' : '<p class="empty">載入影片後會在這裡列出每一支要輸出的影片。</p>'; return; }
+  const segs = segments(), sorted = [...S.cuts].sort((a, b) => a.cut - b.cut); S.cuts = sorted;
+  box.innerHTML = sorted.map((c, i) => {
+    const sg = segs.find(s => s.c === c), len = sg ? keptRanges(sg.a, sg.b).reduce((s, r) => s + r.b - r.a, 0) : 0;
+    const cover = c.tTitle != null && c.cut < c.tTitle - 0.05 ? '，開頭 ' + (c.tTitle - c.cut).toFixed(1) + ' 秒會蓋上單元頁' : '';
+    return `<div class="item${c.on ? '' : ' off'}" data-i="${i}">
+      ${c.thumb ? `<img src="${c.thumb}" alt="單元頁縮圖" data-act="see">` : '<img alt="" data-act="see">'}
+      <div><div class="h">${sg ? '第 ' + sg.n + ' 支' : '（不輸出）'}<label class="ck" style="margin:0"><input type="checkbox" data-act="on" ${c.on ? 'checked' : ''}>輸出</label></div>
+      <div class="s">${c.label ? esc(c.label) + '・' : ''}切點 ${fmt(c.cut)}${c.tTitle != null ? '・單元頁 ' + fmt(c.tTitle) + (c.label ? '' : '・藍色 ' + Math.round((c.ratio || 0) * 100) + '%') : '・手動'}${sg ? '・長度 ' + fmt(len) : ''}${cover}</div>
+      <div class="row"><button class="mini" data-act="m">−0.5s</button><button class="mini" data-act="p">+0.5s</button><button class="mini" data-act="here">設為目前時間</button><button class="mini" data-act="see">看切點</button><button class="mini" data-act="del">移除</button></div>
+      <input type="text" data-act="name" value="${esc(c.name)}" placeholder="${esc(sg ? segName(sg) : '')}" aria-label="檔名"></div></div>`;
+  }).join('');
+}
+$('#cuts').addEventListener('click', e => {
+  const t = e.target.closest('[data-act]'); if (!t) return; const it = t.closest('.item'); const c = S.cuts[+it.dataset.i]; const a = t.dataset.act;
+  if (a === 'see') { seekTo(c.cut - 2); return; }
+  if (a === 'm') c.cut = Math.max(0, c.cut - 0.5); else if (a === 'p') c.cut = Math.min(S.dur, c.cut + 0.5); else if (a === 'here') c.cut = vid.currentTime; else if (a === 'del') S.cuts.splice(+it.dataset.i, 1); else return;
+  renderCuts(); drawTl();
+});
+$('#cuts').addEventListener('change', e => { const t = e.target; const it = t.closest('.item'); if (!it) return; const c = S.cuts[+it.dataset.i]; if (t.dataset.act === 'on') c.on = t.checked; if (t.dataset.act === 'name') c.name = t.value.replace(/[^\p{L}\p{N} ._()-]/gu, '').trim(); renderCuts(); drawTl(); });
+$('#fromStart').addEventListener('change', () => { renderCuts(); drawTl(); });
+$('#bAddCut').onclick = () => { S.cuts.push({ cut: vid.currentTime, tTitle: null, on: true, name: '', thumb: null }); renderCuts(); drawTl(); makeThumbsManual(); };
+async function makeThumbsManual() { const k = vid.currentTime; for (const c of S.cuts) if (!c.thumb) { const cv = await grabFrame(c.cut + 0.3, 264, 148); c.thumb = cv.toDataURL('image/jpeg', 0.7); } await seekTo(k); renderCuts(); }
+$('#bRedet').onclick = () => { saveCfg(); detect(); drawTl(); };
+$('#th').addEventListener('change', () => { saveCfg(); detect(); drawTl(); });
+$('#mode').addEventListener('change', () => { if ($('#mode').value === 'claude' && !S.reviewed) { status('還沒有 Claude 的檢查結果，請到「畫面檢查」按「重新請 Claude 檢查畫面」。'); } if ($('#mode').value === 'tpl' && !S.tpl) status('請先停在一張單元開頭頁，按「把目前畫面設為範本」。'); if ($('#mode').value === 'tpl') $('#th').value = 85; else if ($('#mode').value === 'blue') $('#th').value = 20; saveCfg(); detect(); drawTl(); });
+$('#bTpl').onclick = () => { if (!S.times.length) return; let k = 0; const t = vid.currentTime; for (let i = 0; i < S.times.length; i++) if (Math.abs(S.times[i] - t) < Math.abs(S.times[k] - t)) k = i; S.tpl = S.samples[k]; $('#mode').value = 'tpl'; $('#th').value = 85; detect(); drawTl(); status('已用 ' + fmt(S.times[k]) + ' 的畫面當範本。'); };
+
+// ---------- deletes & pauses ----------
+function addDel(a, b, snap) {
+  if (!(b > a)) { status('刪除片段的終點要晚於起點'); return; }
+  if (snap && S.env) { a = quietPoint(a, 1.5, 1.5); b = quietPoint(b, 1.5, 1.5); if (b <= a) b = a + 0.1; }
+  S.dels.push({ a, b }); S.dels.sort((x, y) => x.a - y.a); renderDels(); renderCuts(); drawTl();
+}
+function renderDels() { $('#dels').innerHTML = S.dels.length ? S.dels.map((d, i) => `<li><span>${fmt(d.a)} – ${fmt(d.b)}（${(d.b - d.a).toFixed(1)} 秒）</span><button class="mini" data-s="${d.a}">看</button><button class="mini" data-x="${i}">取消</button></li>`).join('') : '<li class="empty">尚未設定</li>'; }
+$('#dels').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.s) seekTo(+b.dataset.s - 1); if (b.dataset.x) { S.dels.splice(+b.dataset.x, 1); renderDels(); renderCuts(); drawTl(); } });
+function renderPauses() { $('#pauses').innerHTML = S.pauses.length ? S.pauses.map((p, i) => `<li><span>${fmt(p.a)} – ${fmt(p.b)}（${(p.b - p.a).toFixed(1)} 秒）</span><button class="mini" data-s="${p.a}">看</button><button class="mini" data-d="${i}">刪除</button></li>`).join('') : '<li class="empty">沒有超過門檻的停頓</li>'; }
+$('#pauses').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.s) { seekTo(+b.dataset.s - 1); vid.play(); } if (b.dataset.d) { const p = S.pauses[+b.dataset.d]; addDel(p.a + 0.3, p.b - 0.3, false); } });
+$('#pmin').addEventListener('change', computePauses);
+$('#bDA').onclick = () => $('#dA').value = fmt(vid.currentTime);
+$('#bDB').onclick = () => $('#dB').value = fmt(vid.currentTime);
+$('#bDAdd').onclick = () => { addDel(parseT($('#dA').value), parseT($('#dB').value), $('#snapDel').checked); $('#dA').value = $('#dB').value = ''; };
+
+// ---------- masks & overlay ----------
+function renderMasks() { $('#masks').innerHTML = S.masks.length ? S.masks.map((m, i) => `<li><span>遮罩 ${i + 1}</span><label>從 <input type="text" class="tin" data-f="${i}" value="${m.from != null ? fmt(m.from) : ''}" placeholder="片頭"></label><label>到 <input type="text" class="tin" data-t="${i}" value="${m.to != null ? fmt(m.to) : ''}" placeholder="片尾"></label><button class="mini" data-x="${i}">刪除</button></li>`).join('') : '<li class="empty">目前沒有遮罩</li>'; }
+$('#masks').addEventListener('click', e => { const b = e.target.closest('button[data-x]'); if (b) { S.masks.splice(+b.dataset.x, 1); saveCfg(); renderMasks(); drawOv(); } });
+$('#masks').addEventListener('change', e => { const t = e.target; const i = +(t.dataset.f ?? t.dataset.t); if (isNaN(i)) return; const v = t.value.trim() ? parseT(t.value) : null; if (t.dataset.f != null) S.masks[i].from = v; else S.masks[i].to = v; saveCfg(); drawOv(); });
+$('#bDraw').onclick = () => { S.drawMode = S.drawMode === 'mask' ? null : 'mask'; $('#bDraw').textContent = S.drawMode === 'mask' ? '完成' : '畫遮罩'; ov.style.cursor = S.drawMode ? 'crosshair' : ''; if (S.drawMode) { vid.pause(); status('在預覽畫面上拖曳框出要遮住的區域，可以連續畫多個。'); } };
+$('#bSlide').onclick = () => { S.drawMode = 'slide'; ov.style.cursor = 'crosshair'; vid.pause(); status('在預覽畫面上拖曳框出投影片（教材）區域。'); };
+function vidBox() { const r = ov.getBoundingClientRect(), ar = S.W / S.H || 16 / 9; let w = r.width, h = w / ar; if (h > r.height) { h = r.height; w = h * ar; } return { x: (r.width - w) / 2, y: (r.height - h) / 2, w, h, r }; }
+let drag = null;
+ov.addEventListener('pointerdown', e => { if (!S.drawMode) return; const b = vidBox(); drag = { x0: (e.clientX - b.r.left - b.x) / b.w, y0: (e.clientY - b.r.top - b.y) / b.h }; drag.x1 = drag.x0; drag.y1 = drag.y0; ov.setPointerCapture(e.pointerId); });
+ov.addEventListener('pointermove', e => { if (!drag) return; const b = vidBox(); drag.x1 = (e.clientX - b.r.left - b.x) / b.w; drag.y1 = (e.clientY - b.r.top - b.y) / b.h; drawOv(); });
+ov.addEventListener('pointerup', () => {
+  if (!drag) return; const cl = v => Math.max(0, Math.min(1, v)); const r = { x: cl(Math.min(drag.x0, drag.x1)), y: cl(Math.min(drag.y0, drag.y1)) }; r.w = cl(Math.max(drag.x0, drag.x1)) - r.x; r.h = cl(Math.max(drag.y0, drag.y1)) - r.y; drag = null;
+  if (r.w > 0.005 && r.h > 0.005) { if (S.drawMode === 'mask') { S.masks.push({ ...r, from: null, to: null }); renderMasks(); } else { S.slide = r; S.slideUser = true; S.drawMode = null; ov.style.cursor = ''; detect(); status('教材區域已更新，單元頁已重新偵測。'); } saveCfg(); }
+  drawOv(); drawTl();
+});
+function maskOn(m, t) { return (m.from == null || t >= m.from) && (m.to == null || t <= m.to); }
+function drawOv() {
+  const dpr = devicePixelRatio || 1, r = ov.getBoundingClientRect(); ov.width = r.width * dpr; ov.height = r.height * dpr; const c = ov.getContext('2d'); c.scale(dpr, dpr); c.clearRect(0, 0, r.width, r.height);
+  if (!S.file) return; const b = vidBox(), t = vid.currentTime;
+  const R = q => [b.x + q.x * b.w, b.y + q.y * b.h, q.w * b.w, q.h * b.h];
+  c.setLineDash([6, 4]); c.strokeStyle = '#1688d6'; c.lineWidth = 2; c.strokeRect(...R(S.slide)); c.setLineDash([]);
+  for (const m of allMasks()) { const on = maskOn(m, t); c.fillStyle = on ? 'rgba(0,0,0,.85)' : 'rgba(0,0,0,.25)'; c.fillRect(...R(m)); c.strokeStyle = '#ff4f00'; c.strokeRect(...R(m)); }
+  c.setLineDash([4, 3]); c.strokeStyle = '#1aa260'; for (const p of allPatches()) { if (maskOn(p, t)) { c.fillStyle = 'rgba(26,162,96,.25)'; c.fillRect(...R(p)); } c.strokeRect(...R(p)); } c.setLineDash([]);
+  if (drag) { const q = { x: Math.min(drag.x0, drag.x1), y: Math.min(drag.y0, drag.y1), w: Math.abs(drag.x1 - drag.x0), h: Math.abs(drag.y1 - drag.y0) }; c.strokeStyle = S.drawMode === 'slide' ? '#1688d6' : '#ff4f00'; c.lineWidth = 2; c.strokeRect(...R(q)); }
+}
+addEventListener('resize', () => { drawOv(); drawTl(); });
+
+// ---------- timeline ----------
+function drawTl() {
+  const dpr = devicePixelRatio || 1, w = tl.clientWidth, h = tl.clientHeight; tl.width = w * dpr; tl.height = h * dpr; const c = tl.getContext('2d'); c.scale(dpr, dpr);
+  const bs = getComputedStyle(document.body), col = { bg: getComputedStyle(tl.parentElement).backgroundColor, ink: bs.color, mute: getComputedStyle($('.legend')).color }; c.fillStyle = col.bg; c.fillRect(0, 0, w, h); if (!S.dur) return;
+  const X = t => t / S.dur * w;
+  const segs = segments(); segs.forEach((s, i) => { c.fillStyle = i % 2 ? 'rgba(127,127,127,.16)' : 'rgba(127,127,127,.06)'; c.fillRect(X(s.a), 0, X(s.b) - X(s.a), h); c.fillStyle = col.mute; c.font = '12px Geist,sans-serif'; c.fillText('第' + s.n + '支', X(s.a) + 4, 14); });
+  if (S.blue.length) { c.fillStyle = '#1688d6'; const th = Number($('#th').value) / 100; S.times.forEach((t, i) => { const v = S.blue[i]; if (v > 0.01) { const bh = Math.min(1, v / 0.5) * (h - 30); c.globalAlpha = v >= th ? 0.9 : 0.35; c.fillRect(X(t), h - 8 - bh, Math.max(1, X(STEP)), bh); } }); c.globalAlpha = 1; }
+  c.fillStyle = 'rgba(232,164,0,.55)'; for (const p of S.pauses) c.fillRect(X(p.a), h - 8, Math.max(2, X(p.b) - X(p.a)), 8);
+  c.fillStyle = 'rgba(217,48,37,.45)'; for (const d of allDels()) c.fillRect(X(d.a), 0, Math.max(2, X(d.b) - X(d.a)), h);
+  for (const k of S.cuts) { c.fillStyle = k.on ? '#ff4f00' : '#999'; c.fillRect(X(k.cut) - 1, 0, 3, h); }
+  c.fillStyle = col.ink; c.fillRect(X(vid.currentTime) - 1, 0, 2, h);
+}
+tl.addEventListener('click', e => { if (!S.dur) return; const r = tl.getBoundingClientRect(); seekTo((e.clientX - r.left) / r.width * S.dur); });
+
+// ---------- player controls ----------
+vid.addEventListener('timeupdate', () => { $('#tnow').textContent = fmt(vid.currentTime) + ' / ' + fmt(S.dur); drawTl(); drawOv(); });
+vid.addEventListener('seeked', () => { $('#tnow').textContent = fmt(vid.currentTime) + ' / ' + fmt(S.dur); drawTl(); drawOv(); });
+vid.addEventListener('play', () => $('#bPlay').textContent = '暫停'); vid.addEventListener('pause', () => $('#bPlay').textContent = '播放');
+$('#bPlay').onclick = () => { if (!S.file) return; vid.paused ? vid.play() : vid.pause(); };
+$('#bBack').onclick = () => seekTo(vid.currentTime - 5); $('#bFwd').onclick = () => seekTo(vid.currentTime + 5);
+$('#bPrev').onclick = () => seekTo(vid.currentTime - 1 / S.fps); $('#bNext').onclick = () => seekTo(vid.currentTime + 1 / S.fps);
+function lock() { const ok = S.file && !S.busy; for (const id of ['#bTpl', '#bRedet', '#bAddCut', '#bDraw', '#bSlide', '#bReview']) $(id).disabled = !ok || (!S.analysed && id !== '#bDraw' && id !== '#bSlide'); $('#bExport').disabled = !ok || !S.analysed; }
+
+// ---------- loading ----------
+const drop = $('#drop');
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('hot'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('hot'); }));
+drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) load(f); });
+$('#stage').addEventListener('dragover', e => e.preventDefault());
+$('#stage').addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && !S.busy) load(f); });
+$('#file').addEventListener('change', e => { const f = e.target.files[0]; if (f) load(f); });
+
+async function load(file) {
+  if (!('VideoDecoder' in window) || !('VideoEncoder' in window)) { status('這個瀏覽器不支援 WebCodecs，請改用電腦版 Chrome 或 Edge。'); return; }
+  if (typeof MP4Box === 'undefined' || typeof Mp4Muxer === 'undefined') { status('影片處理元件沒有載入成功，請重新整理頁面。'); return; }
+  Object.assign(S, { file, samples: [], times: [], blue: [], score: [], cuts: [], dels: [], pauses: [], analysed: false, tpl: null, pcm: null, env: null, sil: [], states: [], issues: [], cunits: null, cplan: null, reviewed: false });
+  if (!S.slideUser) S.slide = { x: 0, y: 0, w: 1, h: 1 };
+  renderCuts(); renderDels(); renderPauses(); renderMasks(); renderIssues(); $('#outs').innerHTML = '';
+  drop.style.display = 'none'; status('讀取影片資訊…');
+  try {
+    const { mp4, info } = await parseMp4(file);
+    const vt = info.videoTracks[0], at = info.audioTracks[0]; if (!vt) throw new Error('找不到影像軌');
+    S.v = trackData(mp4, vt); S.W = vt.video.width; S.H = vt.video.height; S.dur = info.duration / info.timescale;
+    S.fps = S.v.samples.length / Math.max(1, S.v.samples[S.v.samples.length - 1].ts + S.v.samples[S.v.samples.length - 1].dur);
+    S.vcfg = { codec: vt.codec, codedWidth: S.W, codedHeight: S.H, description: vDesc(S.v.entry) };
+    const sup = await VideoDecoder.isConfigSupported(S.vcfg); if (!sup.supported) throw new Error('瀏覽器無法解碼這種影片格式（' + vt.codec + '）');
+    if (at) { S.a = trackData(mp4, at); S.acfg = { codec: at.codec, sampleRate: at.audio.sample_rate, numberOfChannels: at.audio.channel_count, description: aDesc(S.a.entry) }; }
+    else throw new Error('影片沒有聲音軌');
+    vid.src = URL.createObjectURL(file); await new Promise((r, j) => { vid.onloadedmetadata = r; vid.onerror = () => j(new Error('預覽播放器無法開啟這支影片')); });
+    $('#tnow').textContent = '0:00.0 / ' + fmt(S.dur); drawOv(); drawTl();
+    await analyse();
+  } catch (e) { console.error(e); status('無法處理：' + (e.message || e)); drop.style.display = ''; S.file = null; lock(); }
+}
+
+// ---------- audio processing ----------
+function biquad(x, type, f, q, sr) {
+  const w = 2 * Math.PI * f / sr, cs = Math.cos(w), al = Math.sin(w) / (2 * q); let b0, b1, b2, a0, a1, a2;
+  if (type === 'hp') { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = (1 + cs) / 2; } else { b0 = 1; b1 = -2 * cs; b2 = 1; }
+  a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; b0 /= a0; b1 /= a0; b2 /= a0; a1 /= a0; a2 /= a0;
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0; for (let i = 0; i < x.length; i++) { const v = x[i], y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = y; x[i] = y; }
+}
+function blockGain(x, sr, hopS, fn, smoothS) { // compute dB level per block, map to gain via fn, smooth & apply
+  const hop = Math.max(1, Math.round(sr * hopS)), n = Math.ceil(x.length / hop), lv = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let j = i * hop; j < Math.min(x.length, (i + 1) * hop); j++) { s += x[j] * x[j]; c++; } lv[i] = 10 * Math.log10(s / Math.max(1, c) + 1e-10); }
+  const g = fn(lv), k = Math.exp(-hopS / smoothS); let st = g[0]; for (let i = 0; i < n; i++) { st = g[i] < st ? g[i] * (1 - k * 0.5) + st * k * 0.5 : g[i] * (1 - k) + st * k; g[i] = st; }
+  for (let i = 0; i < x.length; i++) { const p = i / hop - 0.5, i0 = Math.max(0, Math.floor(p)), i1 = Math.min(n - 1, i0 + 1), f = Math.max(0, Math.min(1, p - i0)); x[i] *= Math.pow(10, (g[i0] * (1 - f) + g[i1] * f) / 20); }
+}
+function processAudio(x, sr) {
+  if ($('#aHum').checked) { biquad(x, 'hp', 80, 0.707, sr); biquad(x, 'notch', 60, 8, sr); biquad(x, 'notch', 120, 8, sr); }
+  const pct = (a, p) => { const s = Array.from(a).sort((u, v) => u - v); return s[Math.floor(s.length * p)] ?? -60; };
+  if ($('#aNr').checked) blockGain(x, sr, 0.02, lv => { const fl = pct(lv, 0.1); return lv.map(v => v < fl + 6 ? -Math.min(12, (fl + 6 - v) * 2) : 0); }, 0.08);
+  if ($('#aLev').checked) blockGain(x, sr, 0.05, lv => {
+    const fl = pct(lv, 0.1), out = new Float32Array(lv.length), win = 60; // 3 s windows
+    for (let i = 0; i < lv.length; i++) { let s = 0, c = 0; for (let j = Math.max(0, i - win / 2); j < Math.min(lv.length, i + win / 2); j++) if (lv[j] > fl + 10) { s += Math.pow(10, lv[j] / 10); c++; } out[i] = c ? Math.max(-9, Math.min(15, -20 - 10 * Math.log10(s / c))) : 0; }
+    return out;
+  }, 1.5);
+  if ($('#aLim').checked) { // peak limiter, ceiling -6 dBFS
+    const ceil = Math.pow(10, -6 / 20), hop = Math.round(sr * 0.001), n = Math.ceil(x.length / hop), pk = new Float32Array(n), g = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let m = 0; for (let j = i * hop; j < Math.min(x.length, (i + 1) * hop); j++) m = Math.max(m, Math.abs(x[j])); pk[i] = m; }
+    let st = 1; const rel = Math.exp(-1 / 60); for (let i = 0; i < n; i++) { let m = 0; for (let j = i; j < Math.min(n, i + 6); j++) m = Math.max(m, pk[j]); const tg = m > ceil ? ceil / m : 1; st = tg < st ? tg : tg * (1 - rel) + st * rel; g[i] = st; }
+    for (let i = 0; i < x.length; i++) { const v = x[i] * g[Math.floor(i / hop)]; x[i] = Math.max(-ceil, Math.min(ceil, v)); }
+  }
+}
+function segPcm(ranges) {
+  const sr = S.sr, parts = ranges.map(r => S.pcm.subarray(Math.round(r.a * sr), Math.round(r.b * sr))), len = parts.reduce((s, p) => s + p.length, 0), out = new Float32Array(len), fade = Math.round(sr * 0.008);
+  let o = 0; parts.forEach((p, k) => { out.set(p, o); if (k > 0) for (let i = 0; i < fade && i < p.length; i++) out[o + i] *= i / fade; if (k < parts.length - 1) for (let i = 0; i < fade && i < p.length; i++) out[o + p.length - 1 - i] *= i / fade; o += p.length; });
+  return out;
+}
+function resample(x, from, to) { if (from === to) return x; const n = Math.floor(x.length * to / from), y = new Float32Array(n), r = from / to; for (let i = 0; i < n; i++) { const p = i * r, k = Math.floor(p), f = p - k; y[i] = (x[k] || 0) * (1 - f) + (x[k + 1] || 0) * f; } return y; }
+
+// ---------- export ----------
+async function pickCodecs(br) {
+  let vcodec = null, hw = false;
+  outer: for (const h of [true, false]) for (const c of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) { try { const r = await VideoEncoder.isConfigSupported({ codec: c, width: 1920, height: 1080, bitrate: br, framerate: S.fps, ...(h ? { hardwareAcceleration: 'prefer-hardware' } : {}) }); if (r.supported) { vcodec = c; hw = h; break outer; } } catch (e) { } }
+  let acodec = null, asr = S.sr; try { if ((await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: S.sr, numberOfChannels: 1, bitrate: 128000 })).supported) acodec = 'aac'; } catch (e) { }
+  if (!acodec) { asr = 48000; try { if ((await AudioEncoder.isConfigSupported({ codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 96000 })).supported) acodec = 'opus'; } catch (e) { } }
+  return { vcodec, acodec, asr, hw };
+}
+async function exportSeg(sg, cod, br, onP) {
+  const ranges = keptRanges(sg.a, sg.b), total = ranges.reduce((s, r) => s + r.b - r.a, 0);
+  const target = new Mp4Muxer.ArrayBufferTarget();
+  const mux = new Mp4Muxer.Muxer({ target, video: { codec: 'avc', width: 1920, height: 1080 }, audio: cod.acodec ? { codec: cod.acodec, numberOfChannels: 1, sampleRate: cod.asr } : undefined, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
+  let err = null;
+  const venc = new VideoEncoder({ output: (c, m) => mux.addVideoChunk(c, m), error: e => err = e });
+  venc.configure({ codec: cod.vcodec, width: 1920, height: 1080, bitrate: br, framerate: Math.round(S.fps), latencyMode: 'quality', avc: { format: 'avc' }, ...(cod.hw ? { hardwareAcceleration: 'prefer-hardware' } : {}) });
+  const cv = document.createElement('canvas'); cv.width = 1920; cv.height = 1080; const cx = cv.getContext('2d', { alpha: false });
+  const ar = S.W / S.H, fw = ar >= 16 / 9 ? 1920 : 1080 * ar, fh = ar >= 16 / 9 ? 1920 / ar : 1080, fx = (1920 - fw) / 2, fy = (1080 - fh) / 2;
+  // cover image: the unit page itself, pasted over the note page between cut and the unit page
+  let cover = null, cA = 0, cB = 0; const c = sg.c;
+  if (c && c.tTitle != null && c.cut < c.tTitle - 0.05) { const keep = vid.currentTime; const g = await grabFrame(c.tTitle + 0.4, S.W, S.H); cover = g; cA = c.cut; cB = c.tTitle + 0.02; await seekTo(keep); }
+  const sl = S.slide, dur = 1e6 / S.fps, masks = allMasks();
+  const patches = allPatches().filter(p => p.to > sg.a && p.from < sg.b);
+  if (patches.length) { const keep = vid.currentTime; for (const p of patches) p.img = await grabFrame(p.clean.t, S.W, S.H); await seekTo(keep); }
+  let acc = 0, last = -1, nextKey = 0;
+  for (const r of ranges) {
+    await decodeRange(r.a, r.b - 1e-3, (f, t) => {
+      const out = acc + (t - r.a); if (out <= last + 1e-4) return; last = out;
+      cx.fillStyle = '#000'; cx.fillRect(0, 0, 1920, 1080); cx.drawImage(f, fx, fy, fw, fh);
+      if (cover && t >= cA && t < cB) cx.drawImage(cover, sl.x * S.W, sl.y * S.H, sl.w * S.W, sl.h * S.H, fx + sl.x * fw, fy + sl.y * fh, sl.w * fw, sl.h * fh);
+      for (const p of patches) if (maskOn(p, t)) drawPatch(cx, p, fx, fy, fw, fh);
+      cx.fillStyle = '#000'; for (const m of masks) if (maskOn(m, t)) cx.fillRect(fx + m.x * fw, fy + m.y * fh, m.w * fw, m.h * fh);
+      const vf = new VideoFrame(cv, { timestamp: Math.round(out * 1e6), duration: Math.round(dur) }); const key = out >= nextKey; if (key) nextKey = out + 2;
+      venc.encode(vf, { keyFrame: key }); vf.close();
+      onP(Math.min(0.9, (out / total) * 0.9));
+    }, () => venc.encodeQueueSize > 6);
+    if (err) throw err; acc += r.b - r.a;
+  }
+  await venc.flush(); venc.close(); if (err) throw err;
+  if (cod.acodec) {
+    onP(0.92); let pcm = segPcm(ranges); processAudio(pcm, S.sr); pcm = resample(pcm, S.sr, cod.asr);
+    const aenc = new AudioEncoder({ output: (ch, m) => mux.addAudioChunk(ch, m), error: e => err = e });
+    aenc.configure({ codec: cod.acodec === 'aac' ? 'mp4a.40.2' : 'opus', sampleRate: cod.asr, numberOfChannels: 1, bitrate: cod.acodec === 'aac' ? 128000 : 96000 });
+    const blk = cod.asr; for (let o = 0; o < pcm.length; o += blk) { const n = Math.min(blk, pcm.length - o); const ad = new AudioData({ format: 'f32-planar', sampleRate: cod.asr, numberOfFrames: n, numberOfChannels: 1, timestamp: Math.round(o / cod.asr * 1e6), data: pcm.slice(o, o + n) }); aenc.encode(ad); ad.close(); while (aenc.encodeQueueSize > 20) await sleep(1); }
+    await aenc.flush(); aenc.close(); if (err) throw err;
+  }
+  mux.finalize(); onP(1);
+  return new Blob([target.buffer], { type: 'video/mp4' });
+}
+function drawPatch(cx, p, fx, fy, fw, fh) {
+  const sx = p.x * S.W, sy = p.y * S.H, sw = p.w * S.W, sh = p.h * S.H, dx = fx + p.x * fw, dy = fy + p.y * fh, dw = p.w * fw, dh = p.h * fh;
+  if (p.clean.same) { cx.drawImage(p.img, sx, sy, sw, sh, dx, dy, dw, dh); return; }
+  cx.drawImage(p.img, sx, sy, sw, sh, dx, dy, dw, dh); // background from the clean frame
+  const sl = S.slide, ix0 = Math.max(p.x, sl.x), iy0 = Math.max(p.y, sl.y), ix1 = Math.min(p.x + p.w, sl.x + sl.w), iy1 = Math.min(p.y + p.h, sl.y + sl.h);
+  if (ix1 <= ix0 || iy1 <= iy0) return;
+  if (!p.fill) { // slide colour just outside the window, taken once
+    const px = Math.max(fx + sl.x * fw + 2, fx + ix0 * fw - 8), py = fy + iy0 * fh, d = cx.getImageData(Math.round(px), Math.round(py), 6, Math.max(1, Math.round((iy1 - iy0) * fh))).data, rs = [], gs = [], bs = [];
+    for (let i = 0; i < d.length; i += 4) { rs.push(d[i]); gs.push(d[i + 1]); bs.push(d[i + 2]); } const med = a => a.sort((u, v) => u - v)[a.length >> 1] || 255; p.fill = `rgb(${med(rs)},${med(gs)},${med(bs)})`;
+  }
+  cx.fillStyle = p.fill; cx.fillRect(fx + ix0 * fw, fy + iy0 * fh, (ix1 - ix0) * fw, (iy1 - iy0) * fh);
+}
+let dl = null; (async () => { try { if (window.claude && window.claude.use) dl = await window.claude.use('downloads'); } catch (e) { dl = null; } })();
+async function saveBlob(name, blob) {
+  if (dl) { try { await dl.save({ filename: name, data: blob }); return '已存檔'; } catch (e) { return e && e.code === 'declined' ? '已取消' : '無法存檔（' + (e.code || e.message || e) + '）'; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); return '已下載';
+}
+const outs = [];
+$('#bExport').onclick = async () => {
+  if (S.busy) return; S.busy = true; lock(); step(3); vid.pause();
+  const br = Number($('#br').value), segs = segments();
+  try {
+    const cod = await pickCodecs(br); if (!cod.vcodec) throw new Error('這台電腦的瀏覽器不支援 H.264 編碼');
+    const ul = $('#outs'); outs.length = 0;
+    ul.innerHTML = segs.map((s, i) => `<li data-i="${i}"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span style="margin-inline-end:auto">${esc(segName(s))}.mp4</span><span class="s" style="color:var(--mute);font-size:13px">${fmt(s.a)}–${fmt(s.b)}</span></div><div class="pbar"><div></div></div><div class="msg" style="font-size:13px;color:var(--mute)">等待中</div></li>`).join('');
+    if (cod.acodec === 'opus') status('提醒：這個瀏覽器不支援 AAC 編碼，聲音改用 Opus。');
+    for (let i = 0; i < segs.length; i++) {
+      const li = ul.children[i], pb = li.querySelector('.pbar div'), msg = li.querySelector('.msg'); const t0 = performance.now();
+      msg.textContent = '處理中…';
+      const blob = await exportSeg(segs[i], cod, br, p => { pb.style.width = (p * 100).toFixed(1) + '%'; status('輸出第 ' + (i + 1) + ' / ' + segs.length + ' 支… ' + Math.round(p * 100) + '%', (i + p) / segs.length); });
+      const name = segName(segs[i]) + '.mp4'; outs[i] = { name, blob };
+      msg.innerHTML = '完成，' + (blob.size / 1048576).toFixed(0) + ' MB，花了 ' + Math.round((performance.now() - t0) / 1000) + ' 秒 <button class="mini pri" data-dl="' + i + '">下載</button>';
+    }
+    status('全部輸出完成，按每支影片的「下載」存檔。', null);
+  } catch (e) { console.error(e); status('輸出失敗：' + (e.message || e)); }
+  S.busy = false; lock();
+};
+$('#outs').addEventListener('click', async e => { const b = e.target.closest('[data-dl]'); if (!b) return; const o = outs[+b.dataset.dl]; b.disabled = true; const r = await saveBlob(o.name, o.blob); b.disabled = false; b.textContent = r === '已存檔' || r === '已下載' ? r + '・再下載' : '下載'; if (r !== '已存檔' && r !== '已下載') status(r); });
+
+renderMasks(); renderDels(); lock(); drawTl(); drawOv();
+window.__S = S;
+}
+</script>
+</body>
+</html>
